@@ -18,32 +18,37 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  CircleAlert,
   CircleHelp,
   Clock3,
   LayoutDashboard,
   ListTodo,
   LogOut,
-  MoreHorizontal,
+  Pencil,
   Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
+import TaskRow from "./components/TaskRow.js";
+import AllTasksPage from "./all-tasks.js";
+import CalendarPage from "./calendar.js";
+import HistoryPage from "./history.js";
+import OverduePage from "./overdue.js";
+import ProfilePage from "./profile.js";
+import UpcomingPage from "./upcoming.js";
+import WeeklyAnalyticsPage from "./weekly-analytics.js";
+import { isTaskOverdue } from "./lib/task-date.js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const supabase =
   supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-const categories = [
-  "All tasks",
-  "Design",
-  "Development",
-  "Marketing",
-  "Personal",
-];
+const ALL_CATEGORIES = "All tasks";
 const EMPTY_TASKS = [];
 const statusLabel = {
   pending: "To do",
@@ -71,6 +76,14 @@ function dateLabel(value) {
     month: "short",
     day: "numeric",
   }).format(date);
+}
+
+function timeLabel(value) {
+  if (!value) return "";
+  const [hourText, minuteText = "00"] = value.slice(0, 5).split(":");
+  const hour = Number(hourText);
+  if (!Number.isFinite(hour)) return value;
+  return `${hour % 12 || 12}:${minuteText} ${hour >= 12 ? "PM" : "AM"}`;
 }
 
 function localDateString(date) {
@@ -245,12 +258,25 @@ function AuthScreen({ onAuth }) {
   );
 }
 
-function TaskModal({ task, initialCategory, categories: taskCategories, onClose, onSave, onDelete, saving }) {
+function TaskModal({
+  task,
+  initialCategory,
+  initialDueDate,
+  categories: taskCategories,
+  onClose,
+  onSave,
+  onDelete,
+  saving,
+}) {
   const [title, setTitle] = useState(task?.title || "");
   const [description, setDescription] = useState(task?.description || "");
-  const [category, setCategory] = useState(task?.category || initialCategory || "Design");
+  const [category, setCategory] = useState(
+    task?.category || initialCategory || taskCategories[0] || "",
+  );
   const [status, setStatus] = useState(task?.status || "pending");
-  const [dueDate, setDueDate] = useState(task?.due_date || "");
+  const [dueDate, setDueDate] = useState(
+    task?.due_date || initialDueDate || "",
+  );
   const [dueTime, setDueTime] = useState(task?.due_time || "");
   const [tags, setTags] = useState((task?.tags || []).join(", "));
   const [assignee, setAssignee] = useState(task?.assignee || "");
@@ -300,7 +326,9 @@ function TaskModal({ task, initialCategory, categories: taskCategories, onClose,
             />
           </label>
           <label className="field-label">
-            A few details <span className="optional">optional</span>
+            <span className="field-label-heading">
+              A few details <span className="optional">optional</span>
+            </span>
             <textarea
               rows="3"
               value={description}
@@ -311,18 +339,20 @@ function TaskModal({ task, initialCategory, categories: taskCategories, onClose,
           <div className="form-row">
             <label className="field-label">
               Category
-              <input
-                list="task-category-options"
+              <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="Choose or type a category"
                 required
-              />
-              <datalist id="task-category-options">
+              >
+                <option value="" disabled>
+                  Choose a category
+                </option>
                 {taskCategories.map((item) => (
-                  <option key={item} value={item} />
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </label>
             <label className="field-label">
               Status
@@ -348,7 +378,9 @@ function TaskModal({ task, initialCategory, categories: taskCategories, onClose,
               />
             </label>
             <label className="field-label">
-              Time <span className="optional">optional</span>
+              <span className="field-label-heading">
+                Time <span className="optional">optional</span>
+              </span>
               <input
                 type="time"
                 value={dueTime}
@@ -358,7 +390,9 @@ function TaskModal({ task, initialCategory, categories: taskCategories, onClose,
           </div>
           <div className="form-row">
             <label className="field-label">
-              Tags <span className="optional">comma separated</span>
+              <span className="field-label-heading">
+                Tags <span className="optional">comma separated</span>
+              </span>
               <input
                 value={tags}
                 onChange={(e) => setTags(e.target.value)}
@@ -379,9 +413,9 @@ function TaskModal({ task, initialCategory, categories: taskCategories, onClose,
               <button
                 type="button"
                 className="button button-danger modal-delete"
-                onClick={() => {
-                  onDelete(task);
-                  onClose();
+                onClick={async () => {
+                  const deleted = await onDelete(task);
+                  if (deleted) onClose();
                 }}
               >
                 <Trash2 size={15} /> Delete task
@@ -405,107 +439,18 @@ function TaskModal({ task, initialCategory, categories: taskCategories, onClose,
   );
 }
 
-function TaskRow({ task, today, onStatus, onEdit, onDelete }) {
-  const done = task.status === "completed";
-  return (
-    <article className={`task-row ${done ? "is-done" : ""}`}>
-      <button
-        className={`task-check ${done ? "checked" : ""}`}
-        aria-label={done ? "Mark pending" : "Mark completed"}
-        onClick={() => onStatus(task, done ? "pending" : "completed")}
-      >
-        {done && <Check size={13} />}
-      </button>
-      <button className="task-main" onClick={() => onEdit(task)}>
-        <span className="task-title">{task.title}</span>
-        {task.description && (
-          <span className="task-description">{task.description}</span>
-        )}
-        <span className="task-meta">
-          <span
-            className={`category-pill ${categoryColor[task.category] || "violet"}`}
-          >
-            <span /> {task.category || "Personal"}
-          </span>
-          {(task.tags || []).slice(0, 2).map((tag) => (
-            <span key={tag} className="tag-chip">
-              #{tag}
-            </span>
-          ))}
-          {task.due_date && (
-            <span className="task-schedule-mobile">
-              <CalendarDays size={12} /> {dateLabel(task.due_date)}
-              {task.due_time && ` · ${task.due_time.slice(0, 5)}`}
-            </span>
-          )}
-        </span>
-      </button>
-      <div className="task-status">
-        <select
-          aria-label="Task status"
-          className={`status-select status-${task.status}`}
-          value={task.status}
-          onChange={(e) => onStatus(task, e.target.value)}
-        >
-          {Object.entries(statusLabel).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div
-        className={`task-due ${task.due_date && today && task.due_date < today && !done ? "overdue" : ""}`}
-      >
-        {task.due_date ? (
-          <>
-            <CalendarDays size={14} />
-            <span>
-              {dateLabel(task.due_date)}
-              {task.due_time && ` · ${task.due_time.slice(0, 5)}`}
-            </span>
-          </>
-        ) : (
-          <span className="due-empty">—</span>
-        )}
-      </div>
-      <div className="task-assignee">
-        {task.assignee ? (
-          <span className="assignee-avatar" title={task.assignee}>
-            {initials(task.assignee)}
-          </span>
-        ) : (
-          <span className="unassigned">—</span>
-        )}
-      </div>
-      <div className="task-actions">
-        <button
-          className="icon-button small"
-          onClick={() => onEdit(task)}
-          aria-label="Edit task"
-        >
-          <MoreHorizontal size={17} />
-        </button>
-        <button
-          className="icon-button small delete-action"
-          onClick={() => onDelete(task)}
-          aria-label="Delete task"
-        >
-          <Trash2 size={15} />
-        </button>
-      </div>
-    </article>
-  );
-}
-
 export default function Home() {
   const [user, setUser] = useState(null);
   const [tasks, setTasks] = useState([]);
+  const [userCategories, setUserCategories] = useState([]);
+  const [categoriesOwnerId, setCategoriesOwnerId] = useState(null);
   const [ready, setReady] = useState(!supabase);
   const [tasksOwnerId, setTasksOwnerId] = useState(null);
   const [today, setToday] = useState("");
   const [selectedDay, setSelectedDay] = useState("all");
   const [page, setPage] = useState("Overview");
+  const [calendarMonthOffset, setCalendarMonthOffset] = useState(0);
+  const [currentTime, setCurrentTime] = useState("");
   const [category, setCategory] = useState("All tasks");
   const [statusFilter, setStatusFilter] = useState("all");
   const [dueFilter, setDueFilter] = useState("any");
@@ -513,6 +458,12 @@ export default function Home() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [modal, setModal] = useState(null);
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [categoryName, setCategoryName] = useState("");
+  const [editingCategory, setEditingCategory] = useState(null);
+  const [categoryToDelete, setCategoryToDelete] = useState(null);
+  const [categoryMoveTarget, setCategoryMoveTarget] = useState("");
+  const [savingCategory, setSavingCategory] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
   const searchRef = useRef(null);
@@ -529,10 +480,16 @@ export default function Home() {
     return () => listener.subscription.unsubscribe();
   }, []);
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setToday(localDateString(new Date()));
-    }, 0);
-    return () => window.clearTimeout(timer);
+    function updateClock() {
+      const now = new Date();
+      setToday(localDateString(now));
+      setCurrentTime(
+        `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+      );
+    }
+    updateClock();
+    const timer = window.setInterval(updateClock, 60_000);
+    return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
     function onShortcut(event) {
@@ -551,18 +508,25 @@ export default function Home() {
   useEffect(() => {
     if (!user || !supabase) return;
     let active = true;
-    supabase
-      .from("tasks")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .then(({ data, error }) => {
-        if (!active) return;
-        if (error) showToast(error.message);
-        else {
-          setTasks(data || []);
-          setTasksOwnerId(user.id);
-        }
-      });
+    async function refreshTasks() {
+      const { data, error } = await supabase
+        .from("tasks")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (!active) return;
+      if (error) {
+        showToast(error.message);
+      } else {
+        setTasks(data || []);
+        setTasksOwnerId(user.id);
+      }
+    }
+    function refreshWhenVisible() {
+      if (document.visibilityState === "visible") refreshTasks();
+    }
+    refreshTasks();
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     const channel = supabase
       .channel(`tasks-${user.id}`)
       .on(
@@ -591,12 +555,42 @@ export default function Home() {
       .subscribe();
     return () => {
       active = false;
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
       supabase.removeChannel(channel);
+    };
+  }, [user]);
+  useEffect(() => {
+    if (!user || !supabase) return;
+    let active = true;
+    supabase
+      .from("user_categories")
+      .select("name")
+      .order("created_at", { ascending: true })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) showToast(error.message);
+        else {
+          setUserCategories((data || []).map((item) => item.name));
+          setCategoriesOwnerId(user.id);
+        }
+      });
+    return () => {
+      active = false;
     };
   }, [user]);
   function showToast(message) {
     setToast(message);
     window.setTimeout(() => setToast(""), 3000);
+  }
+  function openTaskView(nextPage) {
+    setPage(nextPage);
+    setCategory(ALL_CATEGORIES);
+    setStatusFilter("all");
+    setDueFilter("any");
+    setSelectedDay("all");
+    setSearch("");
+    setFiltersOpen(false);
   }
   async function saveTask(values) {
     if (!user || !supabase) return;
@@ -626,6 +620,155 @@ export default function Home() {
     setModal(null);
     showToast(modal?.id ? "Task updated" : "Task added to your list");
   }
+  function openEditCategory(name) {
+    setEditingCategory(name);
+    setCategoryName(name);
+    setCategoryModalOpen(true);
+  }
+  function openDeleteCategory(name) {
+    setCategoryToDelete(name);
+    setCategoryMoveTarget(categoryOptions.find((item) => item !== name) || "");
+  }
+  async function saveCategory(event) {
+    event.preventDefault();
+    const name = categoryName.trim().replace(/\s+/g, " ");
+    if (!user || !supabase || !name) return;
+    if (name.length > 40) {
+      showToast("Category names can be up to 40 characters.");
+      return;
+    }
+    if (
+      categoryOptions.some(
+        (item) =>
+          item !== editingCategory &&
+          item.toLowerCase() === name.toLowerCase(),
+      )
+    ) {
+      showToast("That category already exists.");
+      return;
+    }
+    setSavingCategory(true);
+    if (editingCategory) {
+      const { error: categoryError } = await supabase
+        .from("user_categories")
+        .update({ name })
+        .eq("user_id", user.id)
+        .eq("name", editingCategory);
+      if (categoryError) {
+        setSavingCategory(false);
+        showToast(
+          categoryError.code === "23505"
+            ? "That category already exists."
+            : categoryError.message,
+        );
+        return;
+      }
+      const { error: taskError } = await supabase
+        .from("tasks")
+        .update({ category: name })
+        .eq("user_id", user.id)
+        .eq("category", editingCategory);
+      if (taskError) {
+        await supabase
+          .from("user_categories")
+          .update({ name: editingCategory })
+          .eq("user_id", user.id)
+          .eq("name", name);
+        setSavingCategory(false);
+        showToast(taskError.message);
+        return;
+      }
+      setUserCategories((current) =>
+        current.map((item) => (item === editingCategory ? name : item)),
+      );
+      setTasks((current) =>
+        current.map((task) =>
+          task.category === editingCategory ? { ...task, category: name } : task,
+        ),
+      );
+      if (category === editingCategory) setCategory(name);
+      setSavingCategory(false);
+      setEditingCategory(null);
+      setCategoryName("");
+      setCategoryModalOpen(false);
+      showToast(`“${name}” category updated`);
+      return;
+    }
+    const { error } = await supabase
+      .from("user_categories")
+      .insert({ user_id: user.id, name });
+    setSavingCategory(false);
+    if (error) {
+      showToast(
+        error.code === "23505"
+          ? "That category already exists."
+          : error.message,
+      );
+      return;
+    }
+    setUserCategories((current) => [...current, name]);
+    setCategoriesOwnerId(user.id);
+    setCategory(ALL_CATEGORIES);
+    setCategoryName("");
+    setCategoryModalOpen(false);
+    showToast(`“${name}” category created`);
+  }
+  async function deleteCategory() {
+    if (!user || !supabase || !categoryToDelete) return;
+    const tasksToMove = ownedTasks.filter(
+      (task) => task.category === categoryToDelete,
+    );
+    if (tasksToMove.length && !categoryMoveTarget) return;
+    setSavingCategory(true);
+    let movedTasks = [];
+    if (tasksToMove.length) {
+      const { data, error } = await supabase
+        .from("tasks")
+        .update({ category: categoryMoveTarget })
+        .eq("user_id", user.id)
+        .eq("category", categoryToDelete)
+        .select("id");
+      if (error) {
+        setSavingCategory(false);
+        showToast(error.message);
+        return;
+      }
+      movedTasks = data || [];
+    }
+    const { error } = await supabase
+      .from("user_categories")
+      .delete()
+      .eq("user_id", user.id)
+      .eq("name", categoryToDelete);
+    if (error) {
+      if (movedTasks.length) {
+        await supabase
+          .from("tasks")
+          .update({ category: categoryToDelete })
+          .eq("user_id", user.id)
+          .in("id", movedTasks.map((task) => task.id));
+      }
+      setSavingCategory(false);
+      showToast(error.message);
+      return;
+    }
+    if (tasksToMove.length) {
+      setTasks((current) =>
+        current.map((task) =>
+          task.category === categoryToDelete
+            ? { ...task, category: categoryMoveTarget }
+            : task,
+        ),
+      );
+    }
+    setUserCategories((current) =>
+      current.filter((item) => item !== categoryToDelete),
+    );
+    if (category === categoryToDelete) setCategory(ALL_CATEGORIES);
+    setSavingCategory(false);
+    setCategoryToDelete(null);
+    showToast(`“${categoryToDelete}” category deleted`);
+  }
   async function updateStatus(task, status) {
     const result = await supabase
       .from("tasks")
@@ -633,25 +776,61 @@ export default function Home() {
       .eq("id", task.id)
       .select()
       .single();
-    if (result.error) showToast(result.error.message);
-    else
+    if (result.error) {
+      showToast(result.error.message);
+      return false;
+    } else {
       setTasks((current) =>
         current.map((item) => (item.id === task.id ? result.data : item)),
       );
-  }
-  async function deleteTask(task) {
-    if (!window.confirm(`Delete “${task.title}”?`)) return;
-    const { error } = await supabase.from("tasks").delete().eq("id", task.id);
-    if (error) showToast(error.message);
-    else {
-      setTasks((current) => current.filter((item) => item.id !== task.id));
-      showToast("Task deleted");
+      if (page === "History" && status !== "completed")
+        openTaskView("All tasks");
+      return true;
     }
   }
+  async function endTask(task) {
+    const success = await updateStatus(task, "completed");
+    if (!success) return;
+    openTaskView("History");
+    showToast("Task completed and saved in History");
+  }
+  async function deleteTask(task) {
+    if (!window.confirm(`Delete “${task.title}”?`)) return false;
+    const { error } = await supabase.from("tasks").delete().eq("id", task.id);
+    if (error) {
+      showToast(error.message);
+      return false;
+    } else {
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      showToast("Task deleted");
+      return true;
+    }
+  }
+  async function saveProfile(displayName) {
+    if (!user || !supabase)
+      return { error: "Your profile is unavailable right now." };
+    const { data, error } = await supabase.auth.updateUser({
+      data: { ...user.user_metadata, full_name: displayName },
+    });
+    if (error) return { error: error.message };
+    setUser(data.user);
+    return { error: "" };
+  }
   const ownedTasks = tasksOwnerId === user?.id ? tasks : EMPTY_TASKS;
+  const activeTasks = ownedTasks.filter((task) => task.status !== "completed");
+  const historyTasks = ownedTasks
+    .filter((task) => task.status === "completed")
+    .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
   const filtered = useMemo(
-    () =>
-      ownedTasks.filter((task) => {
+    () => {
+      const query = search
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      return ownedTasks.filter((task) => {
         const matchesCategory =
           category === "All tasks" || task.category === category;
         const matchesStatus =
@@ -660,27 +839,38 @@ export default function Home() {
           dueFilter === "any" ||
           (dueFilter === "scheduled" && Boolean(task.due_date)) ||
           (dueFilter === "unscheduled" && !task.due_date) ||
-          (dueFilter === "overdue" && Boolean(today && task.due_date && task.due_date < today && task.status !== "completed")) ||
-          (dueFilter === "next7" && Boolean(today && task.due_date && task.due_date >= today && task.due_date <= shiftDate(today, 7)));
-        const query = search.toLowerCase();
+          (dueFilter === "overdue" &&
+            isTaskOverdue(task, today, currentTime)) ||
+          (dueFilter === "next7" &&
+            Boolean(
+              today &&
+              task.due_date &&
+              task.due_date >= today &&
+              task.due_date <= shiftDate(today, 7),
+            ));
+        const searchableText = `${task.title} ${task.description || ""} ${task.category || ""} ${(task.tags || []).join(" ")} ${task.assignee || ""} ${task.due_date || ""} ${task.due_time || ""}`
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase();
         return (
           matchesCategory &&
           matchesStatus &&
           matchesDue &&
-          (!query ||
-            `${task.title} ${task.description || ""} ${(task.tags || []).join(" ")} ${task.assignee || ""}`
-              .toLowerCase()
-              .includes(query))
+          query.every((term) => searchableText.includes(term))
         );
-      }),
-    [ownedTasks, category, statusFilter, dueFilter, today, search],
+      });
+    },
+    [ownedTasks, category, statusFilter, dueFilter, today, currentTime, search],
   );
-  const categoryOptions = [
-    ...new Set([
-      ...categories.slice(1),
-      ...ownedTasks.map((task) => task.category).filter(Boolean),
-    ]),
-  ];
+  const categoryOptions =
+    categoriesOwnerId === user?.id
+      ? [
+          ...new Set([
+            ...userCategories,
+            ...ownedTasks.map((task) => task.category).filter(Boolean),
+          ]),
+        ]
+      : [];
   const pending = ownedTasks.filter((task) => task.status === "pending").length;
   const inProgress = ownedTasks.filter(
     (task) => task.status === "in_progress",
@@ -688,13 +878,20 @@ export default function Home() {
   const completed = ownedTasks.filter(
     (task) => task.status === "completed",
   ).length;
-  const dueSoon = ownedTasks.filter(
+  const upcomingCount = ownedTasks.filter(
     (task) =>
-      today &&
+      task.status === "pending" &&
       task.due_date &&
-      task.due_date >= today &&
-      task.due_date <= shiftDate(today, 7) &&
-      task.status !== "completed",
+      !isTaskOverdue(task, today, currentTime),
+  ).length;
+  const overdueCount = ownedTasks.filter((task) =>
+    isTaskOverdue(task, today, currentTime),
+  ).length;
+  const completedToday = ownedTasks.filter(
+    (task) =>
+      task.status === "completed" &&
+      task.updated_at &&
+      localDateString(new Date(task.updated_at)) === today,
   ).length;
   const chartData = useMemo(() => {
     if (!today) return [];
@@ -703,14 +900,24 @@ export default function Home() {
       const key = localDateString(date);
       return {
         day: new Intl.DateTimeFormat("en", { weekday: "short" }).format(date),
-        count: ownedTasks.filter(
-          (task) =>
+        count: ownedTasks.filter((task) => {
+          const completedAt = task.updated_at || task.created_at;
+          return (
             task.status === "completed" &&
-            (task.updated_at || task.created_at)?.slice(0, 10) === key,
-        ).length,
+            completedAt &&
+            localDateString(new Date(completedAt)) === key
+          );
+        }).length,
       };
     });
   }, [ownedTasks, today]);
+  const completedThisWeek = chartData.reduce((sum, day) => sum + day.count, 0);
+  const completionRate = ownedTasks.length
+    ? Math.round((completed / ownedTasks.length) * 100)
+    : 0;
+  const calendarTasks = filtered.filter(
+    (task) => task.due_date && task.status !== "completed",
+  );
   const dateOptions = useMemo(() => {
     if (!today) return [];
     return Array.from({ length: 8 }, (_, index) => {
@@ -762,18 +969,69 @@ export default function Home() {
       </main>
     );
   if (!user) return <AuthScreen onAuth={setUser} />;
-  const viewTitle = page === "Upcoming" ? "Upcoming tasks" : "My Tasks";
-  const dateFilteredTasks = selectedDay === "all"
-    ? filtered
-    : filtered.filter((task) => task.due_date === selectedDay);
+  const viewTitle =
+    page === "Upcoming"
+      ? "Upcoming tasks"
+      : page === "Overdue"
+        ? "Overdue tasks"
+      : page === "Overview"
+        ? "Overview"
+        : "My Tasks";
+  const dateFilteredTasks =
+    selectedDay === "all"
+      ? filtered
+      : filtered.filter((task) => task.due_date === selectedDay);
   const pageTasks =
     page === "Upcoming"
-      ? dateFilteredTasks.filter((task) => task.due_date && task.status !== "completed")
-      : dateFilteredTasks;
-  const taskGroups = categoryOptions.map((name) => ({
-    name,
-    tasks: pageTasks.filter((task) => task.category === name),
-  }));
+      ? dateFilteredTasks.filter(
+          (task) =>
+            task.due_date &&
+            task.status === "pending" &&
+            !isTaskOverdue(task, today, currentTime),
+        )
+      : page === "History"
+        ? filtered
+            .filter((task) => task.status === "completed")
+            .sort((a, b) =>
+              (b.updated_at || "").localeCompare(a.updated_at || ""),
+            )
+        : page === "Overdue"
+          ? dateFilteredTasks.filter((task) =>
+              isTaskOverdue(task, today, currentTime),
+            )
+        : dateFilteredTasks.filter((task) => task.status !== "completed");
+  const displayedTasks =
+    page === "Overview" ? pageTasks.slice(0, 6) : pageTasks;
+  const taskGroups = categoryOptions
+    .map((name) => ({
+      name,
+      tasks: displayedTasks.filter((task) => task.category === name),
+    }))
+    .filter((group) => group.tasks.length > 0);
+  const collectionProps = {
+    tasks: pageTasks,
+    taskGroups,
+    activeCount: activeTasks.length,
+    pendingCount: pending,
+    inProgressCount: inProgress,
+    statusFilter,
+    setStatusFilter,
+    dueFilter,
+    setDueFilter,
+    hasCategories: categoryOptions.length > 0,
+    onAddTask: () => categoryOptions.length
+      ? setModal({
+          category: category === ALL_CATEGORIES ? categoryOptions[0] : category,
+          due_date: page === "Upcoming" ? today || null : null,
+        })
+      : setCategoryModalOpen(true),
+    onStatus: updateStatus,
+    onEndTask: endTask,
+    onEdit: setModal,
+    onDelete: deleteTask,
+    today,
+    currentTime,
+  };
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -789,26 +1047,61 @@ export default function Home() {
         <nav className="main-nav">
           <button
             className={page === "Overview" ? "active" : ""}
-            onClick={() => setPage("Overview")}
+            onClick={() => openTaskView("Overview")}
           >
             <LayoutDashboard size={17} /> Overview
           </button>
           <button
             className={page === "All tasks" ? "active" : ""}
-            onClick={() => {
-              setPage("All tasks");
-              setCategory("All tasks");
-            }}
+            onClick={() => openTaskView("All tasks")}
           >
             <ListTodo size={17} /> All tasks{" "}
-            <span className="nav-count">{ownedTasks.length}</span>
+            <span className="nav-count">{activeTasks.length}</span>
           </button>
           <button
             className={page === "Upcoming" ? "active" : ""}
-            onClick={() => setPage("Upcoming")}
+            onClick={() => openTaskView("Upcoming")}
           >
             <CalendarDays size={17} /> Upcoming{" "}
-            <span className="nav-count">{dueSoon || ""}</span>
+            <span className="nav-count">{upcomingCount || ""}</span>
+          </button>
+          <button
+            className={page === "Overdue" ? "active" : ""}
+            onClick={() => openTaskView("Overdue")}
+          >
+            <CircleAlert size={17} /> Overdue{" "}
+            <span className="nav-count overdue-nav-count">
+              {overdueCount || ""}
+            </span>
+          </button>
+          <button
+            className={page === "Calendar" ? "active" : ""}
+            onClick={() => {
+              openTaskView("Calendar");
+              setCalendarMonthOffset(0);
+              setSelectedDay(today || "all");
+            }}
+          >
+            <CalendarDays size={17} /> Calendar
+          </button>
+          <button
+            className={page === "History" ? "active" : ""}
+            onClick={() => openTaskView("History")}
+          >
+            <CheckCheck size={17} /> History{" "}
+            <span className="nav-count">{historyTasks.length || ""}</span>
+          </button>
+          <button
+            className={page === "Analytics" ? "active" : ""}
+            onClick={() => openTaskView("Analytics")}
+          >
+            <Activity size={17} /> Weekly analytics
+          </button>
+          <button
+            className={page === "Profile" ? "active" : ""}
+            onClick={() => setPage("Profile")}
+          >
+            <UserRound size={17} /> Profile
           </button>
         </nav>
         <div className="side-divider" />
@@ -817,33 +1110,65 @@ export default function Home() {
           <button
             className="icon-button tiny"
             onClick={() => {
-              setModal({});
+              setEditingCategory(null);
+              setCategoryName("");
+              setCategoryModalOpen(true);
             }}
-            aria-label="Add a task"
-            title="Add a task"
+            aria-label="Create a category"
+            title="Create a category"
           >
             <Plus size={15} />
           </button>
         </div>
         <nav className="category-nav">
+          {!categoryOptions.length && (
+            <p className="category-nav-empty">
+              Create a category to organize your tasks.
+            </p>
+          )}
           {categoryOptions.map((item) => (
-            <button
-              key={item}
-              className={category === item ? "selected" : ""}
-              onClick={() => {
-                setCategory(category === item ? "All tasks" : item);
-                setPage("All tasks");
-              }}
-            >
-              <span className={`category-dot ${categoryColor[item]}`} />
-              {item}
-              <span className="nav-count">
-                {ownedTasks.filter(
-                  (task) =>
-                    task.category === item && task.status !== "completed",
-                ).length || ""}
+            <div className="category-nav-item" key={item}>
+              <button
+                className={`category-select ${category === item ? "selected" : ""}`}
+                onClick={() => {
+                  setCategory(category === item ? "All tasks" : item);
+                  setPage("All tasks");
+                  setStatusFilter("all");
+                  setDueFilter("any");
+                  setSelectedDay("all");
+                  setSearch("");
+                }}
+              >
+                <span
+                  className={`category-dot ${categoryColor[item] || "pink"}`}
+                />
+                <span className="category-name">{item}</span>
+                <span className="nav-count">
+                  {ownedTasks.filter(
+                    (task) =>
+                      task.category === item && task.status !== "completed",
+                  ).length || ""}
+                </span>
+              </button>
+              <span className="category-actions">
+                <button
+                  className="category-action"
+                  aria-label={`Edit ${item} category`}
+                  title={`Edit ${item}`}
+                  onClick={() => openEditCategory(item)}
+                >
+                  <Pencil size={13} />
+                </button>
+                <button
+                  className="category-action category-delete-action"
+                  aria-label={`Delete ${item} category`}
+                  title={`Delete ${item}`}
+                  onClick={() => openDeleteCategory(item)}
+                >
+                  <Trash2 size={13} />
+                </button>
               </span>
-            </button>
+            </div>
           ))}
         </nav>
         <div className="sidebar-bottom">
@@ -854,19 +1179,31 @@ export default function Home() {
             <strong>A gentle reminder</strong>
             <p>Small steps still move you forward.</p>
           </div>
-          <button
-            className="profile-row"
-            onClick={() => supabase.auth.signOut()}
-          >
-            <span className="profile-avatar">
-              {initials(user.user_metadata?.full_name || user.email)}
-            </span>
-            <span className="profile-copy">
-              <b>{user.user_metadata?.full_name || user.email.split("@")[0]}</b>
-              <small>{user.email}</small>
-            </span>
-            <LogOut size={15} className="logout-icon" />
-          </button>
+          <div className="profile-row">
+            <button
+              className="profile-info"
+              onClick={() => setPage("Profile")}
+              aria-label="Open profile"
+            >
+              <span className="profile-avatar">
+                {initials(user.user_metadata?.full_name || user.email)}
+              </span>
+              <span className="profile-copy">
+                <b>
+                  {user.user_metadata?.full_name || user.email.split("@")[0]}
+                </b>
+                <small>{user.email}</small>
+              </span>
+            </button>
+            <button
+              className="profile-logout"
+              onClick={() => supabase.auth.signOut()}
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogOut size={16} className="logout-icon" />
+            </button>
+          </div>
         </div>
       </aside>
       <section className="main-area">
@@ -875,17 +1212,29 @@ export default function Home() {
             My workspace <span>/</span> <b>{page}</b>
           </div>
           <div className="top-actions">
-            <div className="search-box">
-              <Search size={16} />
-              <input
-                ref={searchRef}
-                aria-label="Search tasks"
-                placeholder="Search anything…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              <kbd>⌘ K</kbd>
-            </div>
+            {!["Profile", "Analytics"].includes(page) && (
+              <div className="search-box">
+                <Search size={16} />
+                <input
+                  ref={searchRef}
+                  aria-label="Search tasks"
+                  placeholder="Search anything…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button
+                    className="search-clear"
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setSearch("")}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+                <kbd>⌘ K</kbd>
+              </div>
+            )}
             <button
               className="icon-button notification"
               aria-label="Notifications"
@@ -899,17 +1248,28 @@ export default function Home() {
               <div className="notification-menu">
                 <div className="popover-title">Coming up</div>
                 {ownedTasks
-                  .filter((task) => task.due_date && task.status !== "completed")
+                  .filter(
+                    (task) =>
+                      task.due_date &&
+                      task.status === "pending" &&
+                      !isTaskOverdue(task, today, currentTime),
+                  )
                   .slice(0, 4).length ? (
                   ownedTasks
-                    .filter((task) => task.due_date && task.status !== "completed")
+                    .filter(
+                      (task) =>
+                        task.due_date &&
+                        task.status === "pending" &&
+                        !isTaskOverdue(task, today, currentTime),
+                    )
                     .slice(0, 4)
                     .map((task) => (
                       <button
                         key={task.id}
                         className="notification-item"
                         onClick={() => {
-                          setPage("Upcoming");
+                          openTaskView("Upcoming");
+                          setSelectedDay(task.due_date);
                           setNotificationsOpen(false);
                         }}
                       >
@@ -918,7 +1278,9 @@ export default function Home() {
                           <b>{task.title}</b>
                           <small>
                             {dateLabel(task.due_date)}
-                            {task.due_time ? ` · ${task.due_time.slice(0, 5)}` : ""}
+                            {task.due_time
+                              ? ` · ${task.due_time.slice(0, 5)}`
+                              : ""}
                           </small>
                         </span>
                       </button>
@@ -928,349 +1290,763 @@ export default function Home() {
                 )}
               </div>
             )}
-            <span className="top-avatar">
+            <button
+              className="top-avatar profile-avatar-button"
+              onClick={() => setPage("Profile")}
+              aria-label="Open profile"
+              title="Open profile"
+            >
               {initials(user.user_metadata?.full_name || user.email)}
-            </span>
+            </button>
           </div>
         </header>
-        <div className="page-content">
-          <div className="welcome-row">
-            <div>
-              <span className="eyebrow">A LITTLE SPACE FOR YOUR PLANS</span>
-              <h1>{viewTitle}<span className="date-title">{selectedDay === "all" ? "All dates" : dateLabel(selectedDay)}</span></h1>
-              <p className="welcome-sub">Keep your day moving, one task at a time.</p>
-            </div>
-            <button
-              className="button button-primary add-button"
-              onClick={() => setModal({})}
-            >
-              <Plus size={17} /> New task
-            </button>
-          </div>
-          <div className="date-strip" aria-label="Choose a task date">
-            <button className={`date-chip date-chip-all ${selectedDay === "all" ? "selected" : ""}`} onClick={() => setSelectedDay("all")}>
-              <span>VIEW</span><b>All</b><small>Tasks</small>
-            </button>
-            {dateOptions.map((date) => (
-              <button key={date.value} className={`date-chip ${selectedDay === date.value ? "selected" : ""}`} onClick={() => setSelectedDay(date.value)}>
-                <span>{date.day}</span><b>{date.number}</b><small>{date.month}</small>
+        <nav className="mobile-page-nav" aria-label="Main navigation">
+          <button
+            className={page === "Overview" ? "active" : ""}
+            onClick={() => openTaskView("Overview")}
+          >
+            <LayoutDashboard size={15} /> Overview
+          </button>
+          <button
+            className={page === "All tasks" ? "active" : ""}
+            onClick={() => openTaskView("All tasks")}
+          >
+            <ListTodo size={15} /> All tasks
+          </button>
+          <button
+            className={page === "Upcoming" ? "active" : ""}
+            onClick={() => openTaskView("Upcoming")}
+          >
+            <CalendarDays size={15} /> Upcoming
+          </button>
+          <button
+            className={page === "Overdue" ? "active" : ""}
+            onClick={() => openTaskView("Overdue")}
+          >
+            <CircleAlert size={15} /> Overdue
+            {overdueCount > 0 && (
+              <span className="mobile-overdue-count">{overdueCount}</span>
+            )}
+          </button>
+          <button
+            className={page === "Calendar" ? "active" : ""}
+            onClick={() => {
+              openTaskView("Calendar");
+              setCalendarMonthOffset(0);
+              setSelectedDay(today || "all");
+            }}
+          >
+            <CalendarDays size={15} /> Calendar
+          </button>
+          <button
+            className={page === "History" ? "active" : ""}
+            onClick={() => openTaskView("History")}
+          >
+            <CheckCheck size={15} /> History
+          </button>
+          <button
+            className={page === "Analytics" ? "active" : ""}
+            onClick={() => openTaskView("Analytics")}
+          >
+            <Activity size={15} /> Analytics
+          </button>
+        </nav>
+        {page === "Profile" ? (
+          <ProfilePage
+            user={user}
+            onSave={saveProfile}
+            onSignOut={() => supabase.auth.signOut()}
+          />
+        ) : page === "Calendar" ? (
+          <CalendarPage
+            today={today}
+            tasks={calendarTasks}
+            selectedDate={selectedDay}
+            monthOffset={calendarMonthOffset}
+            setMonthOffset={setCalendarMonthOffset}
+            onSelectDate={setSelectedDay}
+            onAddTask={() =>
+              categoryOptions.length
+                ? setModal({
+                    category: categoryOptions[0],
+                    due_date: selectedDay === "all" ? today : selectedDay,
+                  })
+                : setCategoryModalOpen(true)
+            }
+            onStatus={updateStatus}
+            onEndTask={endTask}
+            onEdit={setModal}
+            onDelete={deleteTask}
+          />
+        ) : page === "Analytics" ? (
+          <WeeklyAnalyticsPage
+            chartData={chartData}
+            completedThisWeek={completedThisWeek}
+            activeCount={activeTasks.length}
+            overdueCount={overdueCount}
+            completionRate={completionRate}
+          />
+        ) : page === "History" ? (
+          <HistoryPage {...collectionProps} />
+        ) : page === "Overdue" ? (
+          <OverduePage {...collectionProps} />
+        ) : page === "All tasks" ? (
+          <AllTasksPage {...collectionProps} />
+        ) : page === "Upcoming" ? (
+          <UpcomingPage {...collectionProps} />
+        ) : (
+          <div className="page-content">
+            <div className="welcome-row">
+              <div>
+                <span className="eyebrow">A LITTLE SPACE FOR YOUR PLANS</span>
+                <h1>
+                  {viewTitle}
+                  <span className="date-title">
+                    {selectedDay === "all"
+                      ? "All dates"
+                      : dateLabel(selectedDay)}
+                  </span>
+                </h1>
+                <p className="welcome-sub">
+                  Keep your day moving, one task at a time.
+                </p>
+              </div>
+              <button
+                className="button button-primary add-button"
+                onClick={() =>
+                  categoryOptions.length
+                    ? setModal({
+                        category:
+                          category === ALL_CATEGORIES
+                            ? categoryOptions[0]
+                            : category,
+                        due_date: selectedDay === "all" ? null : selectedDay,
+                      })
+                    : setCategoryModalOpen(true)
+                }
+              >
+                <Plus size={17} />{" "}
+                {categoryOptions.length ? "New task" : "Create category"}
               </button>
-            ))}
-          </div>
-          <div className="stats-grid">
-            <article className="stat-card">
-              <div className="stat-top">
-                <span>IN YOUR LIST</span>
-                <span className="stat-icon stat-violet">
-                  <ListTodo size={17} />
-                </span>
-              </div>
-              <div className="stat-value">
-                {ownedTasks.length}
-                <span className="stat-trend">
-                  <ArrowUpRight size={13} /> total
-                </span>
-              </div>
-              <p>Everything you’re keeping track of</p>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span>IN PROGRESS</span>
-                <span className="stat-icon stat-blue">
-                  <Activity size={17} />
-                </span>
-              </div>
-              <div className="stat-value">
-                {inProgress}
-                <span className="stat-trend">
-                  <span className="trend-dot blue" /> active
-                </span>
-              </div>
-              <p>Work that’s moving along</p>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span>COMPLETED</span>
-                <span className="stat-icon stat-green">
-                  <CheckCheck size={17} />
-                </span>
-              </div>
-              <div className="stat-value">
-                {completed}
-                <span className="stat-trend">
-                  <ArrowUpRight size={13} /> wins
-                </span>
-              </div>
-              <p>Little things you’ve wrapped up</p>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span>COMING UP</span>
-                <span className="stat-icon stat-orange">
-                  <Clock3 size={17} />
-                </span>
-              </div>
-              <div className="stat-value">
-                {dueSoon}
-                <span className="stat-trend">next 7 days</span>
-              </div>
-              <p>Tasks with a date on the calendar</p>
-            </article>
-          </div>
-          <div className="content-grid">
-            <section className="tasks-panel">
-              <div className="panel-heading">
-                <div>
-                  <span className="eyebrow">YOUR PLANS, IN ONE PLACE</span>
-                  <h2>{selectedDay === "all" ? "Task cards" : `Schedule · ${dateLabel(selectedDay)}`}</h2>
-                </div>
+            </div>
+            <div className="date-strip" aria-label="Choose a task date">
+              <button
+                className={`date-chip date-chip-all ${selectedDay === "all" ? "selected" : ""}`}
+                onClick={() => setSelectedDay("all")}
+              >
+                <span>VIEW</span>
+                <b>All</b>
+                <small>Tasks</small>
+              </button>
+              {dateOptions.map((date) => (
                 <button
-                  className="button button-outline"
-                  onClick={() => {
-                    setPage("All tasks");
-                    setCategory("All tasks");
-                    setSelectedDay("all");
-                  }}
+                  key={date.value}
+                  className={`date-chip ${selectedDay === date.value ? "selected" : ""}`}
+                  onClick={() => setSelectedDay(date.value)}
                 >
-                  View all <ArrowUpRight size={14} />
+                  <span>{date.day}</span>
+                  <b>{date.number}</b>
+                  <small>{date.month}</small>
                 </button>
-              </div>
-              <div className="task-toolbar">
-                <div className="task-tabs">
+              ))}
+            </div>
+            <div className="stats-grid">
+              <article className="stat-card">
+                <div className="stat-top">
+                  <span>IN YOUR LIST</span>
+                  <span className="stat-icon stat-violet">
+                    <ListTodo size={17} />
+                  </span>
+                </div>
+                <div className="stat-value">
+                  {activeTasks.length}
+                  <span className="stat-trend">
+                    <ArrowUpRight size={13} /> total
+                  </span>
+                </div>
+                <p>Tasks still on your list</p>
+              </article>
+              <article className="stat-card">
+                <div className="stat-top">
+                  <span>IN PROGRESS</span>
+                  <span className="stat-icon stat-blue">
+                    <Activity size={17} />
+                  </span>
+                </div>
+                <div className="stat-value">
+                  {inProgress}
+                  <span className="stat-trend">
+                    <span className="trend-dot blue" /> active
+                  </span>
+                </div>
+                <p>Work that’s moving along</p>
+              </article>
+              <article className="stat-card">
+                <div className="stat-top">
+                  <span>COMPLETED</span>
+                  <span className="stat-icon stat-green">
+                    <CheckCheck size={17} />
+                  </span>
+                </div>
+                <div className="stat-value">
+                  {completed}
+                  <span className="stat-trend">
+                    <ArrowUpRight size={13} /> wins
+                  </span>
+                </div>
+                <p>Little things you’ve wrapped up</p>
+              </article>
+              <article className="stat-card">
+                <div className="stat-top">
+                  <span>COMING UP</span>
+                  <span className="stat-icon stat-orange">
+                    <Clock3 size={17} />
+                  </span>
+                </div>
+                <div className="stat-value">
+                  {upcomingCount}
+                  <span className="stat-trend">scheduled</span>
+                </div>
+                <p>Pending tasks with a future due date</p>
+              </article>
+            </div>
+            <div className="content-grid">
+              <section className="tasks-panel">
+                <div className="panel-heading">
+                  <div>
+                    <span className="eyebrow">YOUR PLANS, IN ONE PLACE</span>
+                    <h2>
+                      {selectedDay === "all"
+                        ? "Task cards"
+                        : `Schedule · ${dateLabel(selectedDay)}`}
+                    </h2>
+                  </div>
                   <button
-                    className={statusFilter === "all" ? "chosen" : ""}
-                    onClick={() => setStatusFilter("all")}
+                    className="button button-outline"
+                    onClick={() => openTaskView("All tasks")}
                   >
-                    All <span>{ownedTasks.length}</span>
-                  </button>
-                  <button
-                    className={statusFilter === "pending" ? "chosen" : ""}
-                    onClick={() => setStatusFilter("pending")}
-                  >
-                    To do <span>{pending}</span>
-                  </button>
-                  <button
-                    className={statusFilter === "in_progress" ? "chosen" : ""}
-                    onClick={() => setStatusFilter("in_progress")}
-                  >
-                    In progress <span>{inProgress}</span>
+                    View all <ArrowUpRight size={14} />
                   </button>
                 </div>
-                <div className="filter-wrap">
-                  <button
-                    className="filter-button"
-                    onClick={() => setFiltersOpen((open) => !open)}
-                    aria-expanded={filtersOpen}
-                  >
-                    <SlidersHorizontal size={16} />
-                    <span>Filters</span>
-                    <ChevronDown size={14} />
-                  </button>
-                  {filtersOpen && (
-                    <div className="filter-menu">
-                      <label>
-                        Status
-                        <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-                          <option value="all">Any status</option>
-                          <option value="pending">To do</option>
-                          <option value="in_progress">In progress</option>
-                          <option value="completed">Completed</option>
-                        </select>
-                      </label>
-                      <label>
-                        Schedule
-                        <select value={dueFilter} onChange={(event) => setDueFilter(event.target.value)}>
-                          <option value="any">Any date</option>
-                          <option value="next7">Next 7 days</option>
-                          <option value="overdue">Overdue</option>
-                          <option value="scheduled">Has a due date</option>
-                          <option value="unscheduled">No due date</option>
-                        </select>
-                      </label>
-                      <button className="clear-filters" onClick={() => {
-                        setStatusFilter("all");
-                        setDueFilter("any");
-                        setCategory("All tasks");
-                        setFiltersOpen(false);
-                      }}>Clear filters</button>
+                <div className="task-toolbar">
+                  <div className="task-tabs">
+                    <button
+                      className={statusFilter === "all" ? "chosen" : ""}
+                      onClick={() => setStatusFilter("all")}
+                    >
+                      All <span>{activeTasks.length}</span>
+                    </button>
+                    <button
+                      className={statusFilter === "pending" ? "chosen" : ""}
+                      onClick={() => setStatusFilter("pending")}
+                    >
+                      To do <span>{pending}</span>
+                    </button>
+                    <button
+                      className={statusFilter === "in_progress" ? "chosen" : ""}
+                      onClick={() => setStatusFilter("in_progress")}
+                    >
+                      In progress <span>{inProgress}</span>
+                    </button>
+                    <button
+                      className="history-tab"
+                      onClick={() => openTaskView("History")}
+                    >
+                      Completed <span>{completed}</span>
+                    </button>
+                  </div>
+                  <div className="filter-wrap">
+                    <button
+                      className="filter-button"
+                      onClick={() => setFiltersOpen((open) => !open)}
+                      aria-expanded={filtersOpen}
+                    >
+                      <SlidersHorizontal size={16} />
+                      <span>Filters</span>
+                      <ChevronDown size={14} />
+                    </button>
+                    {filtersOpen && (
+                      <div className="filter-menu">
+                        <label>
+                          Status
+                          <select
+                            value={statusFilter}
+                            onChange={(event) =>
+                              setStatusFilter(event.target.value)
+                            }
+                          >
+                            <option value="all">Any status</option>
+                            <option value="pending">To do</option>
+                            <option value="in_progress">In progress</option>
+                          </select>
+                        </label>
+                        <label>
+                          Schedule
+                          <select
+                            value={dueFilter}
+                            onChange={(event) =>
+                              setDueFilter(event.target.value)
+                            }
+                          >
+                            <option value="any">Any date</option>
+                            <option value="next7">Next 7 days</option>
+                            <option value="overdue">Overdue</option>
+                            <option value="scheduled">Has a due date</option>
+                            <option value="unscheduled">No due date</option>
+                          </select>
+                        </label>
+                        <button
+                          className="clear-filters"
+                          onClick={() => {
+                            setStatusFilter("all");
+                            setDueFilter("any");
+                            setCategory("All tasks");
+                            setSelectedDay("all");
+                            setSearch("");
+                            setFiltersOpen(false);
+                          }}
+                        >
+                          Clear filters
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div
+                  className={`schedule-layout${pageTasks.length ? "" : " schedule-layout-empty"}`}
+                >
+                  {pageTasks.length > 0 ? (
+                    <div
+                      className={`task-groups-grid${taskGroups.length === 1 ? " single-group" : ""}`}
+                    >
+                      {taskGroups.map((group) => (
+                        <section
+                          className="task-category-card"
+                          key={group.name}
+                        >
+                          <header className="task-category-header">
+                            <div>
+                              <span
+                                className={`category-dot ${categoryColor[group.name] || "pink"}`}
+                              />
+                              <h3>{group.name}</h3>
+                              <span className="group-count">
+                                {group.tasks.length}
+                              </span>
+                            </div>
+                            <button
+                              className="group-add"
+                              aria-label={`Add task to ${group.name}`}
+                              onClick={() =>
+                                setModal({
+                                  category: group.name,
+                                  due_date:
+                                    selectedDay === "all" ? null : selectedDay,
+                                })
+                              }
+                            >
+                              <Plus size={16} />
+                            </button>
+                          </header>
+                          <div className="category-task-list">
+                            {group.tasks.length ? (
+                              group.tasks.map((task) => (
+                                <TaskRow
+                                  key={task.id}
+                                  task={task}
+                                  today={today}
+                                  currentTime={currentTime}
+                                  onStatus={updateStatus}
+                                  onEndTask={endTask}
+                                  onEdit={(item) => setModal(item)}
+                                  onDelete={deleteTask}
+                                />
+                              ))
+                            ) : (
+                              <div className="category-empty">
+                                <span>No tasks here yet</span>
+                                <button
+                                  onClick={() =>
+                                    setModal({
+                                      category: group.name,
+                                      due_date:
+                                        selectedDay === "all"
+                                          ? null
+                                          : selectedDay,
+                                    })
+                                  }
+                                >
+                                  <Plus size={14} /> Add a task
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="schedule-empty-state">
+                      <span className="schedule-empty-icon">
+                        <ListTodo size={25} />
+                      </span>
+                      <h3>
+                        {!categoryOptions.length
+                          ? "Create a category to get started"
+                          : ownedTasks.length
+                            ? "No tasks match this view"
+                            : "Your task cards will appear here"}
+                      </h3>
+                      <p>
+                        {!categoryOptions.length
+                          ? "Make a category that fits your plans, then add tasks to it."
+                          : ownedTasks.length
+                            ? "Try changing your search or filters."
+                            : "Add a task to start filling your schedule."}
+                      </p>
+                      {!ownedTasks.length && (
+                        <button
+                          className="primary-button"
+                          onClick={() =>
+                            categoryOptions.length
+                              ? setModal({
+                                  category:
+                                    category === ALL_CATEGORIES
+                                      ? categoryOptions[0]
+                                      : category,
+                                  due_date:
+                                    selectedDay === "all" ? null : selectedDay,
+                                })
+                              : setCategoryModalOpen(true)
+                          }
+                        >
+                          <Plus size={16} />{" "}
+                          {categoryOptions.length
+                            ? "Add a task"
+                            : "Create a category"}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
-              </div>
-              <div className="schedule-layout">
-                <div className="schedule-time-rail" aria-hidden="true">
-                  {["8 AM", "9 AM", "10 AM", "11 AM", "12 PM", "1 PM", "2 PM", "3 PM", "4 PM"].map((time) => <span key={time}>{time}</span>)}
-                </div>
-                <div className="task-groups-grid">
-                  {taskGroups.map((group) => (
-                    <section className="task-category-card" key={group.name}>
-                      <header className="task-category-header">
-                        <div><span className={`category-dot ${categoryColor[group.name] || "pink"}`} /><h3>{group.name}</h3><span className="group-count">{group.tasks.length}</span></div>
-                        <button className="group-add" aria-label={`Add task to ${group.name}`} onClick={() => setModal({ category: group.name })}><Plus size={16} /></button>
-                      </header>
-                      <div className="category-task-list">
-                        {group.tasks.length ? group.tasks.map((task) => (
-                          <TaskRow key={task.id} task={task} today={today} onStatus={updateStatus} onEdit={(item) => setModal(item)} onDelete={deleteTask} />
-                        )) : (
-                          <div className="category-empty"><span>No tasks here yet</span><button onClick={() => setModal({ category: group.name })}><Plus size={14} /> Add a task</button></div>
-                        )}
-                      </div>
-                    </section>
-                  ))}
-                </div>
-              </div>
-              <div className="task-list-foot">
-                <span>
-                  Showing{" "}
-                  <b>
-                    {pageTasks.length
-                      ? Math.min(
-                          pageTasks.length,
-                          page === "Overview" ? 6 : pageTasks.length,
-                        )
-                      : 0}
-                  </b>{" "}
-                  of <b>{pageTasks.length}</b> tasks
-                </span>
-                <button
-                  onClick={() => {
-                    setPage("All tasks");
-                    setCategory("All tasks");
-                    setSelectedDay("all");
-                  }}
-                >
-                  See all tasks <ArrowUpRight size={13} />
-                </button>
-              </div>
-            </section>
-            <aside className="right-column">
-              <section className="chart-panel">
-                <div className="panel-heading chart-heading">
-                  <div>
-                    <span className="eyebrow">YOUR MOMENTUM</span>
-                    <h2>Progress this week</h2>
-                  </div>
-                </div>
-                <div className="chart-summary">
-                  <strong>{completed}</strong>
-                  <span>tasks completed</span>
-                  <span className="chart-period">
-                    <span className="trend-dot green" /> this week
+                <div className="task-list-foot">
+                  <span>
+                    Showing{" "}
+                    <b>
+                      {pageTasks.length
+                        ? Math.min(
+                            pageTasks.length,
+                            page === "Overview" ? 6 : pageTasks.length,
+                          )
+                        : 0}
+                    </b>{" "}
+                    of <b>{pageTasks.length}</b> tasks
                   </span>
+                  <button onClick={() => openTaskView("All tasks")}>
+                    See all tasks <ArrowUpRight size={13} />
+                  </button>
                 </div>
-                <div className="chart-wrap">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart
-                      data={chartData}
-                      margin={{ top: 8, right: 0, left: 0, bottom: 0 }}
-                    >
-                      <defs>
-                        <linearGradient
-                          id="progressFill"
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="1"
-                        >
-                          <stop
-                            offset="0%"
-                            stopColor="#77e3f8"
-                            stopOpacity={0.25}
-                          />
-                          <stop
-                            offset="100%"
-                            stopColor="#77e3f8"
-                            stopOpacity={0.015}
-                          />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid vertical={false} stroke="#27303c" />
-                      <XAxis
-                        dataKey="day"
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fill: "#aeb9c8", fontSize: 12 }}
-                      />
-                      <Tooltip
-                        cursor={{ stroke: "#77e3f8", strokeDasharray: "3 3" }}
-                        contentStyle={{
-                          borderRadius: 9,
-                          border: "1px solid #354150",
-                          background: "#141b25",
-                          color: "#f2f6fb",
-                          fontSize: 13,
+              </section>
+              <aside className="right-column">
+                <section className="chart-panel">
+                  <div className="panel-heading chart-heading">
+                    <div>
+                      <span className="eyebrow">YOUR MOMENTUM</span>
+                      <h2>Progress this week</h2>
+                    </div>
+                  </div>
+                  <div className="chart-summary">
+                    <strong>{completedThisWeek}</strong>
+                    <span>tasks completed</span>
+                    <span className="chart-period">
+                      <span className="trend-dot green" /> this week
+                    </span>
+                  </div>
+                  <div className="chart-wrap">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart
+                        data={chartData}
+                        margin={{ top: 8, right: 0, left: 0, bottom: 0 }}
+                      >
+                        <defs>
+                          <linearGradient
+                            id="progressFill"
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop
+                              offset="0%"
+                              stopColor="#77e3f8"
+                              stopOpacity={0.25}
+                            />
+                            <stop
+                              offset="100%"
+                              stopColor="#77e3f8"
+                              stopOpacity={0.015}
+                            />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid vertical={false} stroke="#27303c" />
+                        <XAxis
+                          dataKey="day"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "#aeb9c8", fontSize: 12 }}
+                        />
+                        <Tooltip
+                          cursor={{ stroke: "#77e3f8", strokeDasharray: "3 3" }}
+                          contentStyle={{
+                            borderRadius: 9,
+                            border: "1px solid #354150",
+                            background: "#141b25",
+                            color: "#f2f6fb",
+                            fontSize: 13,
+                          }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="count"
+                          name="Completed"
+                          stroke="#77e3f8"
+                          strokeWidth={3}
+                          fill="url(#progressFill)"
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="chart-foot">
+                    <span>Keep showing up. It adds up.</span>
+                    <span className="chart-bloom">✳</span>
+                  </div>
+                </section>
+                <section className="focus-panel">
+                  <div className="focus-heading">
+                    <span className="focus-icon">
+                      <Sparkles size={16} />
+                    </span>
+                    <span>YOUR FOCUS</span>
+                  </div>
+                  <div className="focus-quote">
+                    “You don’t have to see the whole staircase, just take the
+                    first step.”
+                  </div>
+                  <div className="focus-author">— MARTIN LUTHER KING JR.</div>
+                  <div className="focus-progress">
+                    <div>
+                      <span>TODAY’S PROGRESS</span>
+                      <b>
+                        {ownedTasks.length
+                          ? Math.round(
+                              (completedToday / ownedTasks.length) * 100,
+                            )
+                          : 0}
+                        %
+                      </b>
+                    </div>
+                    <div className="progress-track">
+                      <span
+                        style={{
+                          width: `${ownedTasks.length ? Math.round((completedToday / ownedTasks.length) * 100) : 0}%`,
                         }}
                       />
-                      <Area
-                        type="monotone"
-                        dataKey="count"
-                        name="Completed"
-                        stroke="#77e3f8"
-                        strokeWidth={3}
-                        fill="url(#progressFill)"
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="chart-foot">
-                  <span>Keep showing up. It adds up.</span>
-                  <span className="chart-bloom">✳</span>
-                </div>
-              </section>
-              <section className="focus-panel">
-                <div className="focus-heading">
-                  <span className="focus-icon">
-                    <Sparkles size={16} />
-                  </span>
-                  <span>YOUR FOCUS</span>
-                </div>
-                <div className="focus-quote">
-                  “You don’t have to see the whole staircase, just take the
-                  first step.”
-                </div>
-                <div className="focus-author">— MARTIN LUTHER KING JR.</div>
-                <div className="focus-progress">
-                  <div>
-                    <span>TODAY’S PROGRESS</span>
-                    <b>
-                      {ownedTasks.length
-                        ? Math.round((completed / ownedTasks.length) * 100)
-                        : 0}
-                      %
-                    </b>
+                    </div>
+                    <small>{completedToday} tasks completed today</small>
                   </div>
-                  <div className="progress-track">
-                    <span
-                      style={{
-                        width: `${ownedTasks.length ? Math.round((completed / ownedTasks.length) * 100) : 0}%`,
-                      }}
-                    />
-                  </div>
-                  <small>
-                    {completed} of {ownedTasks.length} tasks complete
-                  </small>
-                </div>
-              </section>
-            </aside>
+                </section>
+              </aside>
+            </div>
+            <footer className="page-footer">
+              <span>
+                Made for a little more breathing room <span>✳</span>
+              </span>
+              <button
+                className="help-link"
+                onClick={() =>
+                  showToast(
+                    "Tip: choose a date, category, or filter to narrow your task cards.",
+                  )
+                }
+              >
+                <CircleHelp size={14} /> Need a hand?
+              </button>
+            </footer>
           </div>
-          <footer className="page-footer">
-            <span>
-              Made for a little more breathing room <span>✳</span>
-            </span>
-            <span>
-              <CircleHelp size={14} /> Need a hand?
-            </span>
-          </footer>
-        </div>
+        )}
       </section>
+      {categoryModalOpen && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setCategoryModalOpen(false);
+              setEditingCategory(null);
+            }
+          }}
+        >
+          <section
+            className="task-modal category-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="category-modal-title"
+          >
+            <header className="modal-header">
+              <div>
+                <span className="eyebrow">MAKE IT YOURS</span>
+                <h2 id="category-modal-title">
+                  {editingCategory ? "Edit category" : "Create a category"}
+                </h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => {
+                  setCategoryModalOpen(false);
+                  setEditingCategory(null);
+                }}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <form onSubmit={saveCategory}>
+              <label className="field-label">
+                Category name
+                <input
+                  autoFocus
+                  required
+                  maxLength={40}
+                  value={categoryName}
+                  onChange={(event) => setCategoryName(event.target.value)}
+                  placeholder="e.g. Work, Home, Learning"
+                />
+              </label>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  onClick={() => {
+                    setCategoryModalOpen(false);
+                    setEditingCategory(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  disabled={savingCategory || !categoryName.trim()}
+                >
+                  {savingCategory
+                    ? editingCategory
+                      ? "Saving…"
+                      : "Creating…"
+                    : editingCategory
+                      ? "Save changes"
+                      : "Create category"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+      {categoryToDelete && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) =>
+            event.target === event.currentTarget &&
+            !savingCategory &&
+            setCategoryToDelete(null)
+          }
+        >
+          <section
+            className="task-modal category-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-category-title"
+          >
+            <header className="modal-header">
+              <div>
+                <span className="eyebrow">CATEGORY SETTINGS</span>
+                <h2 id="delete-category-title">Delete “{categoryToDelete}”?</h2>
+              </div>
+              <button
+                className="icon-button"
+                onClick={() => setCategoryToDelete(null)}
+                aria-label="Close"
+                disabled={savingCategory}
+              >
+                <X size={18} />
+              </button>
+            </header>
+            <div className="category-delete-content">
+              {ownedTasks.some((task) => task.category === categoryToDelete) ? (
+                <>
+                  <p>
+                    This category has tasks. Move them to another category
+                    before deleting it. Your tasks will be kept.
+                  </p>
+                  {categoryOptions.filter((item) => item !== categoryToDelete)
+                    .length ? (
+                    <label className="field-label">
+                      Move tasks to
+                      <select
+                        value={categoryMoveTarget}
+                        onChange={(event) =>
+                          setCategoryMoveTarget(event.target.value)
+                        }
+                      >
+                        {categoryOptions
+                          .filter((item) => item !== categoryToDelete)
+                          .map((item) => (
+                            <option key={item} value={item}>
+                              {item}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <p className="category-delete-note">
+                      Create another category first so these tasks have a place
+                      to go.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p>This category is empty and can be safely removed.</p>
+              )}
+              <div className="modal-footer">
+                <button
+                  className="button button-quiet"
+                  onClick={() => setCategoryToDelete(null)}
+                  disabled={savingCategory}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-danger"
+                  onClick={deleteCategory}
+                  disabled={
+                    savingCategory ||
+                    (ownedTasks.some(
+                      (task) => task.category === categoryToDelete,
+                    ) && !categoryMoveTarget)
+                  }
+                >
+                  {savingCategory ? "Deleting…" : "Delete category"}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
       {modal && (
         <TaskModal
           task={modal.id ? modal : null}
-        initialCategory={modal.category}
-        categories={categoryOptions}
+          initialCategory={modal.category}
+          initialDueDate={modal.due_date}
+          categories={categoryOptions}
           onClose={() => setModal(null)}
           onSave={saveTask}
-        onDelete={deleteTask}
+          onDelete={deleteTask}
           saving={saving}
         />
       )}
