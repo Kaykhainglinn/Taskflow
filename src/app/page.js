@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import {
   Area,
@@ -26,7 +26,6 @@ import {
   LogOut,
   Pencil,
   Plus,
-  Search,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -125,19 +124,38 @@ function AuthScreen({ onAuth }) {
     event.preventDefault();
     setError("");
     setBusy(true);
-    const result =
-      mode === "signup"
-        ? await supabase.auth.signUp({
-            email,
-            password,
-            options: { data: { full_name: name } },
-          })
-        : await supabase.auth.signInWithPassword({ email, password });
-    setBusy(false);
-    if (result.error) setError(result.error.message);
-    else if (mode === "signup" && !result.data.session)
-      setError("Check your inbox to confirm your email, then sign in.");
-    else if (result.data.user) onAuth(result.data.user);
+    try {
+      const result =
+        mode === "signup"
+          ? await supabase.auth.signUp({
+              email,
+              password,
+              options: { data: { full_name: name } },
+            })
+          : await supabase.auth.signInWithPassword({ email, password });
+      if (result.error) {
+        const code = result.error.code || "";
+        const message = result.error.message || "";
+        if (
+          code === "over_email_send_rate_limit" ||
+          /email rate limit exceeded/i.test(message)
+        ) {
+          setError(
+            "Supabase temporarily limited signup emails. Please try again later, or ask the project owner to configure custom SMTP in Supabase Auth settings.",
+          );
+        } else {
+          setError(message || "We couldn’t complete that request. Please try again.");
+        }
+      } else if (mode === "signup" && !result.data.session) {
+        setError("Check your inbox to confirm your email, then sign in.");
+      } else if (result.data.user) {
+        onAuth(result.data.user);
+      }
+    } catch {
+      setError("We couldn’t reach the sign-in service. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <main className="auth-shell">
@@ -224,14 +242,17 @@ function AuthScreen({ onAuth }) {
             {error && <p className="auth-error">{error}</p>}
             <button
               disabled={busy}
-              className="button button-primary auth-submit"
+              aria-busy={busy}
+              className={`button button-primary auth-submit ${busy ? "is-busy" : ""}`}
             >
               {busy
-                ? "One moment…"
+                ? mode === "signin"
+                  ? "Signing in…"
+                  : "Creating account…"
                 : mode === "signin"
                   ? "Sign in"
                   : "Create account"}
-              <ArrowUpRight size={16} />
+              {!busy && <ArrowUpRight size={16} />}
             </button>
           </form>
           <p className="auth-switch">
@@ -456,7 +477,6 @@ export default function Home() {
   const [dueFilter, setDueFilter] = useState("any");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [search, setSearch] = useState("");
   const [modal, setModal] = useState(null);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [categoryName, setCategoryName] = useState("");
@@ -466,7 +486,6 @@ export default function Home() {
   const [savingCategory, setSavingCategory] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
-  const searchRef = useRef(null);
 
   useEffect(() => {
     if (!supabase) return;
@@ -493,10 +512,6 @@ export default function Home() {
   }, []);
   useEffect(() => {
     function onShortcut(event) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        searchRef.current?.focus();
-      }
       if (event.key === "Escape") {
         setFiltersOpen(false);
         setNotificationsOpen(false);
@@ -589,7 +604,6 @@ export default function Home() {
     setStatusFilter("all");
     setDueFilter("any");
     setSelectedDay("all");
-    setSearch("");
     setFiltersOpen(false);
   }
   async function saveTask(values) {
@@ -822,15 +836,8 @@ export default function Home() {
     .filter((task) => task.status === "completed")
     .sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
   const filtered = useMemo(
-    () => {
-      const query = search
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-      return ownedTasks.filter((task) => {
+    () =>
+      ownedTasks.filter((task) => {
         const matchesCategory =
           category === "All tasks" || task.category === category;
         const matchesStatus =
@@ -848,19 +855,13 @@ export default function Home() {
               task.due_date >= today &&
               task.due_date <= shiftDate(today, 7),
             ));
-        const searchableText = `${task.title} ${task.description || ""} ${task.category || ""} ${(task.tags || []).join(" ")} ${task.assignee || ""} ${task.due_date || ""} ${task.due_time || ""}`
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .toLowerCase();
         return (
           matchesCategory &&
           matchesStatus &&
-          matchesDue &&
-          query.every((term) => searchableText.includes(term))
+          matchesDue
         );
-      });
-    },
-    [ownedTasks, category, statusFilter, dueFilter, today, currentTime, search],
+      }),
+    [ownedTasks, category, statusFilter, dueFilter, today, currentTime],
   );
   const categoryOptions =
     categoriesOwnerId === user?.id
@@ -1136,7 +1137,6 @@ export default function Home() {
                   setStatusFilter("all");
                   setDueFilter("any");
                   setSelectedDay("all");
-                  setSearch("");
                 }}
               >
                 <span
@@ -1212,29 +1212,6 @@ export default function Home() {
             My workspace <span>/</span> <b>{page}</b>
           </div>
           <div className="top-actions">
-            {!["Profile", "Analytics"].includes(page) && (
-              <div className="search-box">
-                <Search size={16} />
-                <input
-                  ref={searchRef}
-                  aria-label="Search tasks"
-                  placeholder="Search anything…"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                {search && (
-                  <button
-                    className="search-clear"
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => setSearch("")}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-                <kbd>⌘ K</kbd>
-              </div>
-            )}
             <button
               className="icon-button notification"
               aria-label="Notifications"
@@ -1602,7 +1579,6 @@ export default function Home() {
                             setDueFilter("any");
                             setCategory("All tasks");
                             setSelectedDay("all");
-                            setSearch("");
                             setFiltersOpen(false);
                           }}
                         >
@@ -1700,7 +1676,7 @@ export default function Home() {
                         {!categoryOptions.length
                           ? "Make a category that fits your plans, then add tasks to it."
                           : ownedTasks.length
-                            ? "Try changing your search or filters."
+                            ? "Try changing your filters."
                             : "Add a task to start filling your schedule."}
                       </p>
                       {!ownedTasks.length && (
